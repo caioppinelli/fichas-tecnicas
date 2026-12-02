@@ -180,6 +180,11 @@ tr.dragging > td { background: var(--panel); }
 .drop-after:not(tr), .drop-after > td { box-shadow: inset 0 -3px 0 var(--accent); }
 body.arrastando, body.arrastando * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .perdas { display: grid; gap: 14px; }
+.pd-lojas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.pd-loja { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 16px; font: 600 16px var(--display); letter-spacing: .03em; color: var(--muted); }
+.pd-loja[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.pd-addloja { display: inline-flex; gap: 6px; align-items: center; }
+.pd-addloja input { width: 180px; }
 #pd-texto { min-height: 96px; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; align-items: start; }
 .barras { display: grid; gap: 7px; }
@@ -310,7 +315,7 @@ const S = { casas: {}, casa: null, view: 'fichas', ficha: null, canal: 'salao', 
   espForm: { tipo: 'Lanche', nome: '', preco: '', inicio: '', fim: '', base: '', desc: '' }, espTipo: 'Todos', espSit: 'Todos',
   mover: false, moverConf: null, aviso: null,
   receitas: {}, rec: null, recBusca: '', recCat: 'Todas', recModo: 'ler', recEscala: 1,
-  perdas: {}, pd: { periodo: 'mes', texto: '', previa: [], setor: 'Todos' }, modoPerdas: false };
+  perdas: {}, pd: { periodo: 'mes', texto: '', previa: [], setor: 'Todos', loja: 'Todas', lojaNova: '', addLoja: false }, modoPerdas: false };
 const UN_REC = ['g', 'kg', 'ml', 'L', 'un', 'colher de sopa', 'colher de chá', 'xícara', 'pitada', 'a gosto'];
 const fq = v => v == null ? '' : nf(0, 2).format(v);
 const novoId = () => 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -1358,10 +1363,19 @@ function pdPeriodo(p) {
 }
 const nomeMes = ym => { const [y, m] = ym.split('-').map(Number); const t = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); return t.charAt(0).toUpperCase() + t.slice(1); };
 const pdNomePer = p => p && p.startsWith('m:') ? nomeMes(p.slice(2)) : (PD_PER.find(x => x[0] === p) || [, ''])[1];
+/* Unidades (lojas) das perdas: a lista fica num documento de configuração dentro de perdas. */
+const PD_CFG = '_unidades';
+function lojasPd() {
+  const cfg = S.perdas[PD_CFG], l = cfg && Array.isArray(cfg.lista) ? [...cfg.lista] : [];
+  for (const [id, p] of Object.entries(S.perdas)) if (id !== PD_CFG && p.loja && !l.includes(p.loja)) l.push(p.loja);
+  return l;
+}
+const pdLojaOk = p => !S.pd.loja || S.pd.loja === 'Todas' || (p.loja || '') === S.pd.loja;
 function pdMeses() {
   const st = S.pd.setor || 'Todos', m = new Map();
   for (const p of Object.values(S.perdas)) {
     if (st !== 'Todos' && p.casa !== st) continue;
+    if (!pdLojaOk(p)) continue;
     const ym = (p.data || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(ym)) continue;
     const x = m.get(ym) || { v: 0, n: 0, set: new Map() }; const v = pdValor(p) || 0;
     x.v += v; x.n++; x.set.set(p.casa, (x.set.get(p.casa) || 0) + v); m.set(ym, x);
@@ -1458,7 +1472,7 @@ function pdCusto(p) {
 const pdValor = p => p.custo != null ? p.custo : pdCusto(p);
 function pdLista() {
   const [a, b] = pdPeriodo(S.pd.periodo), st = S.pd.setor || 'Todos';
-  return Object.entries(S.perdas).filter(([, p]) => (st === 'Todos' || p.casa === st) && p.data >= a && p.data <= b).sort(([, x], [, y]) => (y.data || '').localeCompare(x.data || '') || (y.criadoEm || 0) - (x.criadoEm || 0));
+  return Object.entries(S.perdas).filter(([id, p]) => id !== PD_CFG && pdLojaOk(p) && (st === 'Todos' || p.casa === st) && p.data >= a && p.data <= b).sort(([, x], [, y]) => (y.data || '').localeCompare(x.data || '') || (y.criadoEm || 0) - (x.criadoEm || 0));
 }
 function pdBarras(titulo, mapa) {
   const l = [...mapa.entries()].sort((a, b) => b[1].v - a[1].v).slice(0, 8);
@@ -1469,10 +1483,10 @@ function pdBarras(titulo, mapa) {
 function pdAgrupar(l, fn) { const m = new Map(); for (const [, p] of l) { const k = fn(p) || '—'; const x = m.get(k) || { v: 0, n: 0 }; x.v += pdValor(p) || 0; x.n++; m.set(k, x); } return m; }
 function pdResumoTexto() {
   const l = pdLista(), tot = l.reduce((s, [, p]) => s + (pdValor(p) || 0), 0);
-  const per = pdNomePer(S.pd.periodo), st = S.pd.setor && S.pd.setor !== 'Todos' ? ' · ' + nomeCasa(S.pd.setor) : '';
+  const per = pdNomePer(S.pd.periodo), st = (S.pd.loja && S.pd.loja !== 'Todas' ? ' · ' + S.pd.loja : '') + (S.pd.setor && S.pd.setor !== 'Todos' ? ' · ' + nomeCasa(S.pd.setor) : '');
   const porSetor = pdAgrupar(l, p => nomeCasa(p.casa)), porItem = pdAgrupar(l, p => p.item || p.texto);
   return [`Erros e perdas da cozinha${st} (${per}): ${brl(tot)} em ${l.length} lançamentos`,
-    ...(st ? [] : [...porSetor.entries()].sort((a, b) => b[1].v - a[1].v).map(([k, x]) => `${k}: ${brl(x.v)}`)), '',
+    ...(S.pd.setor && S.pd.setor !== 'Todos' ? [] : [...porSetor.entries()].sort((a, b) => b[1].v - a[1].v).map(([k, x]) => `${k}: ${brl(x.v)}`)), '',
     'Maiores perdas:', ...[...porItem.entries()].sort((a, b) => b[1].v - a[1].v).slice(0, 10).map(([k, x]) => `- ${k}: ${brl(x.v)}`)].join('\n');
 }
 function renderPerdas() {
@@ -1494,22 +1508,30 @@ function renderPerdas() {
   const semCusto = l.filter(([, p]) => pdValor(p) == null).length;
   const porSetor = pdAgrupar(l, p => nomeCasa(p.casa)), porItem = pdAgrupar(l, p => p.item || p.texto), porMotivo = pdAgrupar(l, p => p.motivo), porResp = pdAgrupar(l, p => p.resp);
   const maior = [...porItem.entries()].sort((a, b) => b[1].v - a[1].v)[0];
-  const setor = P.setor || 'Todos';
+  const setor = P.setor || 'Todos', lojas = lojasPd();
+  if (P.loja !== 'Todas' && !lojas.includes(P.loja)) P.loja = 'Todas';
+  if (!lojas.includes(P.lojaNova)) P.lojaNova = P.loja !== 'Todas' ? P.loja : (lojas[0] || '');
+  const abasLoja = `<nav class="pd-lojas" aria-label="Unidade">
+      ${[['Todas', 'Todas as unidades'], ...lojas.map(x => [x, x])].map(([k, n]) => `<button class="pd-loja" data-pd-loja="${esc(k)}" aria-pressed="${P.loja === k}">${esc(n)}</button>`).join('')}
+      ${S.soLeitura ? '' : P.addLoja ? `<span class="pd-addloja"><input type="text" id="pd-nova-loja" placeholder="Nome da unidade" aria-label="Nome da nova unidade"><button class="ghost solid" data-pd-loja-salvar>Criar</button><button class="ghost" data-pd-loja-cancelar>Cancelar</button></span>` : `<button class="ghost" data-pd-loja-add>+ Unidade</button>`}
+    </nav>`;
   return `<div class="perdas">
+    ${abasLoja}
     <section class="panel pad pd-novo" aria-labelledby="t-pd">
       <h2 id="t-pd">Lançar erros e perdas da cozinha</h2>
       <p class="muted">Cole as mensagens do grupo do WhatsApp do jeito que vêm, com data e nome. A página acha cada item em qualquer setor (${ids.map(nomeCasa).map(esc).join(', ')}), a quantidade e o motivo, e calcula o prejuízo pelo custo atual. Confira a prévia antes de lançar.</p>
       <textarea id="pd-texto" rows="4" placeholder="[9:41 PM, 03/11/2026] Ana: 1 pão quebrou&#10;5 nuggets queimaram&#10;180g de cebola caramelizada estragaram">${esc(P.texto)}</textarea>
+      ${lojas.length ? `<label class="field" style="max-width:280px">Unidade onde aconteceu<select id="pd-loja-nova">${lojas.map(x => `<option${x === P.lojaNova ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}
       <div class="actions"><button class="ghost solid" data-pd-ler>Ler mensagens</button><button class="ghost" data-pd-mao>Adicionar à mão</button>${prev.length ? '<button class="ghost" data-pd-limpar>Limpar prévia</button>' : ''}</div>
       ${prev.length ? `<div class="tbl"><table><thead><tr><th>Data</th><th>Item</th><th>Setor</th><th class="num">Qtde</th><th>Un.</th><th>Motivo</th><th>Quem</th><th class="num">Prejuízo</th><th></th></tr></thead><tbody>${linhasPrev}</tbody>
         <tfoot><tr><td colspan="7">Total da prévia</td><td class="num">${brl(totPrev)}</td><td></td></tr></tfoot></table></div>
-        <div class="actions"><button class="ghost solid" data-pd-lancar>Lançar ${prev.length} ${prev.length === 1 ? 'item' : 'itens'}</button><span class="muted">O prejuízo fica guardado com o custo de hoje.</span></div>` : ''}
+        <div class="actions"><button class="ghost solid" data-pd-lancar>Lançar ${prev.length} ${prev.length === 1 ? 'item' : 'itens'}</button><span class="muted">${P.lojaNova ? 'Vão para ' + esc(P.lojaNova) + '. ' : ''}O prejuízo fica guardado com o custo de hoje.</span></div>` : ''}
     </section>
     <section class="panel pad">
       <div class="actions" style="justify-content:space-between"><div class="chips" style="align-items:center">${PD_PER.map(([k, n]) => `<button class="chip" data-pd-per="${k}" aria-pressed="${P.periodo === k}">${n}</button>`).join('')}${(() => { const ms = [...new Set(Object.values(S.perdas).map(p => (p.data || '').slice(0, 7)).filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse(); return ms.length ? `<select id="pd-mes" aria-label="Escolher mês" style="width:auto;padding:1px 6px;font-size:12.5px"><option value="">Escolher mês…</option>${ms.map(m => `<option value="m:${m}"${P.periodo === 'm:' + m ? ' selected' : ''}>${esc(nomeMes(m))}</option>`).join('')}</select>` : ''; })()}</div>${l.length ? '<button class="ghost" data-pd-copiar>Copiar resumo para o grupo</button>' : ''}</div>
       <div class="chips">${['Todos', ...ids].map(id => `<button class="chip" data-pd-setor="${esc(id)}" aria-pressed="${setor === id}">${id === 'Todos' ? 'Toda a cozinha' : esc(nomeCasa(id))}</button>`).join('')}</div>
       <div class="kpis">
-        <div class="kpi"><span>Prejuízo · ${esc(pdNomePer(P.periodo))}</span><b style="color:var(--bad)">${brl(tot)}</b></div>
+        <div class="kpi"><span>Prejuízo${P.loja !== 'Todas' ? ' · ' + esc(P.loja) : ''} · ${esc(pdNomePer(P.periodo))}</span><b style="color:var(--bad)">${brl(tot)}</b></div>
         <div class="kpi"><span>Lançamentos</span><b>${l.length}</b></div>
         <div class="kpi"><span>Maior perda</span><b style="font-size:16px">${maior ? esc(maior[0]) + ' · ' + brl(maior[1].v) : '—'}</b></div>
         ${semCusto ? `<div class="kpi"><span>Sem custo calculado</span><b style="color:var(--warn)">${semCusto}</b></div>` : ''}
@@ -1519,10 +1541,10 @@ function renderPerdas() {
     ${l.length ? `<div class="grid2">${setor === 'Todos' ? pdBarras('Por setor', porSetor) : ''}${pdBarras('Por item', porItem)}${pdBarras('Por motivo', porMotivo)}${pdBarras('Por pessoa', porResp)}</div>` : ''}
     <section class="panel pad">
       <h3 style="margin:0">Lançamentos</h3>
-      <div class="tbl"><table><thead><tr><th>Data</th><th>Item</th><th>Setor</th><th class="num">Qtde</th><th>Motivo</th><th>Quem</th><th class="num">Prejuízo</th><th></th></tr></thead><tbody>
-      ${l.map(([id, p]) => { const v = pdValor(p); return `<tr><td>${esc(pdData(p.data))}</td><td>${esc(p.item || '—')}${p.texto ? `<span class="sub">“${esc(p.texto)}”</span>` : ''}</td><td>${esc(nomeCasa(p.casa))}</td><td class="num">${p.qtde == null ? '—' : esc(nf(0, 3).format(p.qtde) + ' ' + (p.unidade || ''))}</td><td>${esc(p.motivo)}</td><td>${esc(p.resp || '—')}</td><td class="num">${v == null ? '<span class="tag warn">sem custo</span>' : brl(v)}</td>
+      <div class="tbl"><table><thead><tr><th>Data</th><th>Item</th>${P.loja === 'Todas' && lojas.length ? '<th>Unidade</th>' : ''}<th>Setor</th><th class="num">Qtde</th><th>Motivo</th><th>Quem</th><th class="num">Prejuízo</th><th></th></tr></thead><tbody>
+      ${l.map(([id, p]) => { const v = pdValor(p); return `<tr><td>${esc(pdData(p.data))}</td><td>${esc(p.item || '—')}${p.texto ? `<span class="sub">“${esc(p.texto)}”</span>` : ''}</td>${P.loja === 'Todas' && lojas.length ? `<td>${esc(p.loja || '—')}</td>` : ''}<td>${esc(nomeCasa(p.casa))}</td><td class="num">${p.qtde == null ? '—' : esc(nf(0, 3).format(p.qtde) + ' ' + (p.unidade || ''))}</td><td>${esc(p.motivo)}</td><td>${esc(p.resp || '—')}</td><td class="num">${v == null ? '<span class="tag warn">sem custo</span>' : brl(v)}</td>
         <td style="white-space:nowrap">${S.confirmar === 'pd:' + id ? `<button class="ghost danger" data-pd-del="${esc(id)}">Apagar</button> <button class="ghost" data-cancelar>Não</button>` : `<button class="ghost" data-pede-del="pd:${esc(id)}" aria-label="Apagar lançamento">×</button>`}</td></tr>`; }).join('') || `<tr><td colspan="8" class="muted">Nenhum lançamento neste período. Cole as mensagens do grupo acima para começar.</td></tr>`}
-      </tbody>${l.length ? `<tfoot><tr><td colspan="6">Total</td><td class="num">${brl(tot)}</td><td></td></tr></tfoot>` : ''}</table></div>
+      </tbody>${l.length ? `<tfoot><tr><td colspan="${P.loja === 'Todas' && lojas.length ? 7 : 6}">Total</td><td class="num">${brl(tot)}</td><td></td></tr></tfoot>` : ''}</table></div>
     </section>
   </div>`;
 }
@@ -1670,6 +1692,16 @@ document.addEventListener('click', e => {
   if (d.pvRm !== undefined) { S.pd.previa.splice(+d.pvRm, 1); render(); return; }
   if (d.pdPer) { S.pd.periodo = d.pdPer; render(); return; }
   if (d.pdSetor) { S.pd.setor = d.pdSetor; render(); return; }
+  if (d.pdLoja) { S.pd.loja = d.pdLoja; if (d.pdLoja !== 'Todas') S.pd.lojaNova = d.pdLoja; S.pd.texto = ($('pd-texto') || {}).value || S.pd.texto; render(); return; }
+  if (d.pdLojaAdd !== undefined) { S.pd.texto = ($('pd-texto') || {}).value || S.pd.texto; S.pd.addLoja = true; render(); setTimeout(() => { const el = $('pd-nova-loja'); if (el) el.focus(); }, 10); return; }
+  if (d.pdLojaCancelar !== undefined) { S.pd.addLoja = false; render(); return; }
+  if (d.pdLojaSalvar !== undefined) {
+    if (S.soLeitura) return;
+    const nome = (($('pd-nova-loja') || {}).value || '').trim(); if (!nome) { avisar('Escreva o nome da unidade.'); return; }
+    const l = lojasPd(); if (l.some(x => norm(x) === norm(nome))) { avisar('Essa unidade já existe.'); return; }
+    S.perdas[PD_CFG] = { lista: [...l, nome] }; agendarSalvar('perdas/' + PD_CFG);
+    S.pd.addLoja = false; S.pd.loja = nome; S.pd.lojaNova = nome; render(); return;
+  }
   if (d.perdasGeral !== undefined) { S.modoPerdas = true; S.confirmar = null; render(); scrollTo(0, 0); return; }
   if (d.casa) S.modoPerdas = false;
   if (d.pdLancar !== undefined) {
@@ -1680,7 +1712,7 @@ document.addEventListener('click', e => {
     let n = 0;
     for (const r of prev) {
       const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), v = pdCusto(r);
-      S.perdas[id] = { casa: r.casa, data: r.data || hoje(), item: r.item, qtde: r.qtde, unidade: r.unidade || '', motivo: r.motivo || 'Outro', resp: r.resp || '', texto: r.texto || '', custo: v == null ? null : Math.round(v * 100) / 100, criadoEm: Date.now() };
+      S.perdas[id] = { loja: S.pd.lojaNova || '', casa: r.casa, data: r.data || hoje(), item: r.item, qtde: r.qtde, unidade: r.unidade || '', motivo: r.motivo || 'Outro', resp: r.resp || '', texto: r.texto || '', custo: v == null ? null : Math.round(v * 100) / 100, criadoEm: Date.now() };
       agendarSalvar('perdas/' + id); n++;
     }
     S.pd.previa = []; S.aviso = `${n} ${n === 1 ? 'lançamento salvo' : 'lançamentos salvos'}.`; render(); return;
@@ -1794,6 +1826,7 @@ document.addEventListener('change', e => {
     else r[d.pv] = t.value.trim();
     render(); return;
   }
+  if (t.id === 'pd-loja-nova') { S.pd.lojaNova = t.value; S.pd.texto = ($('pd-texto') || {}).value || S.pd.texto; render(); return; }
   if (t.id === 'pd-mes') { if (t.value) { S.pd.periodo = t.value; render(); } return; }
   if (t.id === 'mult-ficha') { S.mult.ficha = t.value; S.mult.fator = 1; S.mult.hist = []; S.mult.canal = 'salao'; render(); return; }
   if (t.id === 'mult-fator' || t.id === 'mult-alvo') {
